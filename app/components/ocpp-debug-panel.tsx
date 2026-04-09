@@ -592,17 +592,18 @@ export default function OcppDebugPanel() {
               ))}
             </div>
           </form>
-
+          <div className="p-3">
             <h3 className="text-sm font-semibold text-zinc-100">Call Result</h3>
             <div className="mt-2 h-80 overflow-x-auto overflow-y-auto rounded-md border border-zinc-700 bg-zinc-950 p-3">
               {lastResult !== null ? (
                 <pre className="p-0 text-xs text-zinc-100">{pretty(lastResult)}</pre>
               ) : (
-                <p className="rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-400">
+                <p className="px-3 py-2 text-sm text-zinc-400">
                   尚無結果
                 </p>
               )}
             </div>
+          </div>
         </div>
 
         {errorText && (
