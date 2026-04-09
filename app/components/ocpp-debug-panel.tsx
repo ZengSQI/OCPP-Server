@@ -574,7 +574,7 @@ export default function OcppDebugPanel() {
 
             <div className="flex flex-wrap items-center gap-2">
               <button
-                className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-semibold text-white disabled:bg-zinc-9000"
+                className="rounded-md border border-cyan-700 bg-cyan-950 px-4 py-2 text-sm font-semibold text-cyan-100 shadow-sm shadow-cyan-950/60 transition-colors hover:bg-cyan-900 disabled:cursor-not-allowed disabled:border-zinc-700 disabled:bg-zinc-900 disabled:text-zinc-500"
                 disabled={busy || !selectedCpId}
                 type="submit"
               >
@@ -593,16 +593,16 @@ export default function OcppDebugPanel() {
             </div>
           </form>
 
-          <div className="p-3">
             <h3 className="text-sm font-semibold text-zinc-100">Call Result</h3>
-            <div className="mt-2 h-80 overflow-x-auto overflow-y-auto rounded bg-zinc-900 p-3">
+            <div className="mt-2 h-80 overflow-x-auto overflow-y-auto rounded-md border border-zinc-700 bg-zinc-950 p-3">
               {lastResult !== null ? (
-                <pre className="text-xs text-zinc-100">{pretty(lastResult)}</pre>
+                <pre className="p-0 text-xs text-zinc-100">{pretty(lastResult)}</pre>
               ) : (
-                <p className="text-sm text-zinc-400">尚無結果</p>
+                <p className="rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-400">
+                  尚無結果
+                </p>
               )}
             </div>
-          </div>
         </div>
 
         {errorText && (
