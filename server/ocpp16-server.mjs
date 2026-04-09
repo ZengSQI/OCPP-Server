@@ -30,7 +30,7 @@ const socketStates = new WeakMap();
 const cpConnections = new Map();
 const recentEvents = [];
 const meterValueSnapshot = new Map();
-const statusSnapshot = new Map();
+const statusByCp = new Map();
 const dashboardClients = new Set();
 let txCounter = 1;
 
@@ -193,16 +193,17 @@ function getCpSnapshot() {
     }
 
     if (connections.length > 0) {
-      const connectorStatuses = Array.from(statusSnapshot.values())
-        .filter((item) => item.chargePointId === chargePointId)
-        .sort((a, b) => a.connectorId - b.connectorId);
+      const statusMap = statusByCp.get(chargePointId);
+      const connectorStatuses = statusMap
+        ? Array.from(statusMap.values()).sort((a, b) => a.connectorId - b.connectorId)
+        : [];
 
-      const currentStatus =
-        connectorStatuses.length > 0
-          ? connectorStatuses
-              .slice()
-              .sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)))[0]
-          : null;
+      let currentStatus = null;
+      for (const item of connectorStatuses) {
+        if (!currentStatus || String(item.timestamp) > String(currentStatus.timestamp)) {
+          currentStatus = item;
+        }
+      }
 
       cps.push({
         chargePointId,
@@ -345,8 +346,12 @@ function updateStatusSnapshot(chargePointId, payload) {
   const info = typeof payload.info === 'string' ? payload.info : '';
   const vendorErrorCode = typeof payload.vendorErrorCode === 'string' ? payload.vendorErrorCode : '';
 
-  const snapshotKey = `${chargePointId}::${connectorId}`;
-  statusSnapshot.set(snapshotKey, {
+  if (!statusByCp.has(chargePointId)) {
+    statusByCp.set(chargePointId, new Map());
+  }
+
+  const cpStatusMap = statusByCp.get(chargePointId);
+  cpStatusMap.set(connectorId, {
     chargePointId,
     connectorId,
     status,
@@ -397,12 +402,12 @@ function getFrameSummary(frame) {
 /**
  * 從 WebSocket URL 路徑解析 charge point ID。
  * @param {string} url WebSocket request URL（例如 /CP001?x=1）
- * @returns {string} 解析後的 charge point ID，若無則回傳 unknown-cp
+ * @returns {string} 解析後的 charge point ID，若無則回傳空字串
  */
 function parseChargePointId(url = '/') {
   const path = url.split('?')[0] || '/';
   const parts = path.split('/').filter(Boolean);
-  return parts[0] || 'unknown-cp';
+  return parts[0] || '';
 }
 
 /**
@@ -940,13 +945,23 @@ wss.on('connection', (socket, request) => {
     return;
   }
 
+  const connectionId = randomUUID();
+  const parsedCpId = parseChargePointId(request.url);
   const state = {
-    connectionId: randomUUID(),
-    chargePointId: parseChargePointId(request.url),
+    connectionId,
+    chargePointId: parsedCpId || `unknown-cp-${connectionId.slice(0, 8)}`,
     protocol: socket.protocol,
     connectedAt: nowIso(),
     remoteAddress: request.socket.remoteAddress ?? 'unknown',
   };
+
+  if (!parsedCpId) {
+    log('WARN', 'empty-charge-point-id', {
+      connectionId,
+      assignedChargePointId: state.chargePointId,
+      url: request.url ?? '',
+    });
+  }
 
   socketStates.set(socket, state);
   registerConnection(socket, state.chargePointId);
@@ -1015,6 +1030,7 @@ wss.on('connection', (socket, request) => {
 
   socket.on('close', (code, reason) => {
     const pending = ensureCallQueue(socket);
+    const pendingCount = pending.size;
     for (const [messageId, item] of pending.entries()) {
       log('WARN', 'reject-pending-on-close', {
         cp: state.chargePointId,
@@ -1028,7 +1044,7 @@ wss.on('connection', (socket, request) => {
       cp: state.chargePointId,
       code,
       reason: String(reason || ''),
-      pendingCalls: pending.size,
+      pendingCalls: pendingCount,
       cpConnectionCountBeforeCleanup: cpConnections.get(state.chargePointId)?.size ?? 0,
     });
     unregisterConnection(socket, state.chargePointId);

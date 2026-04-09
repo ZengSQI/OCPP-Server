@@ -233,6 +233,16 @@ function getConnectorEnergyValue(meter?: MeterSnapshot): { value: string; unit: 
   };
 }
 
+function getConnectorLabel(connectorId: number | null | undefined): string {
+  if (connectorId === 0) {
+    return 'CP';
+  }
+  if (typeof connectorId === 'number' && Number.isFinite(connectorId)) {
+    return `Connector ${connectorId}`;
+  }
+  return '-';
+}
+
 function getLogChannel(message: string): 'send' | 'recv' | 'other' {
   if (message.startsWith('send-')) return 'send';
   if (message.startsWith('recv-')) return 'recv';
@@ -293,13 +303,17 @@ export default function OcppDebugPanel() {
   const [showDebug, setShowDebug] = useState(true);
 
   const streamRef = useRef<WebSocket | null>(null);
+  const serverBaseUrlRef = useRef(serverBaseUrl);
   const pendingRequestsRef = useRef<Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timeout: ReturnType<typeof setTimeout> }>>(new Map());
 
   const cpOptions = useMemo(() => cps.map((item) => item.chargePointId), [cps]);
-  const meterMap = useMemo(() => {
-    const map = new Map<string, MeterSnapshot>();
+  const metersByCp = useMemo(() => {
+    const map = new Map<string, Map<number, MeterSnapshot>>();
     for (const meter of meters) {
-      map.set(`${meter.chargePointId}::${meter.connectorId}`, meter);
+      if (!map.has(meter.chargePointId)) {
+        map.set(meter.chargePointId, new Map());
+      }
+      map.get(meter.chargePointId)?.set(meter.connectorId, meter);
     }
     return map;
   }, [meters]);
@@ -350,8 +364,12 @@ export default function OcppDebugPanel() {
     setMeters(normalized);
   }, []);
 
-  const connectStream = useCallback(() => {
-    const url = toDashboardWsUrl(serverBaseUrl);
+  useEffect(() => {
+    serverBaseUrlRef.current = serverBaseUrl;
+  }, [serverBaseUrl]);
+
+  const connectStream = useCallback((baseUrl?: string) => {
+    const url = toDashboardWsUrl((baseUrl ?? serverBaseUrlRef.current).trim());
     setStreamUrl(url);
 
     if (streamRef.current) {
@@ -369,11 +387,13 @@ export default function OcppDebugPanel() {
     streamRef.current = ws;
 
     ws.onopen = () => {
+      if (streamRef.current !== ws) return;
       setStreamConnected(true);
       setErrorText('');
     };
 
     ws.onclose = () => {
+      if (streamRef.current !== ws) return;
       setStreamConnected(false);
       for (const pending of pendingRequestsRef.current.values()) {
         clearTimeout(pending.timeout);
@@ -383,10 +403,12 @@ export default function OcppDebugPanel() {
     };
 
     ws.onerror = () => {
+      if (streamRef.current !== ws) return;
       setErrorText('Dashboard WebSocket 連線失敗，請確認 OCPP server 正在運行且支援 ocpp-debug.v1');
     };
 
     ws.onmessage = (event) => {
+      if (streamRef.current !== ws) return;
       try {
         const msg = JSON.parse(String(event.data)) as DashboardMessage;
         if (msg.type === 'snapshot') {
@@ -422,10 +444,10 @@ export default function OcppDebugPanel() {
         // ignore malformed message
       }
     };
-  }, [applyCpList, applyMeterList, serverBaseUrl]);
+  }, [applyCpList, applyMeterList]);
 
   useEffect(() => {
-    connectStream();
+    connectStream(serverBaseUrlRef.current);
     return () => {
       if (streamRef.current) {
         streamRef.current.close(1000, 'component unmount');
@@ -512,7 +534,7 @@ export default function OcppDebugPanel() {
           />
           <button
             className="rounded-md border border-zinc-500 px-4 py-2 text-sm font-semibold text-zinc-100"
-            onClick={connectStream}
+            onClick={() => connectStream(serverBaseUrl)}
             type="button"
           >
             重新連線串流
@@ -619,10 +641,15 @@ export default function OcppDebugPanel() {
         <div className="mt-3 space-y-3">
           {cps.map((cp) => {
             const statuses = Array.isArray(cp.connectorStatuses) ? cp.connectorStatuses : [];
+            const cpMeterMap = metersByCp.get(cp.chargePointId);
             const connectorSet = new Set<number>();
-            for (const s of statuses) connectorSet.add(s.connectorId);
-            for (const [key, meter] of meterMap.entries()) {
-              if (key.startsWith(`${cp.chargePointId}::`)) {
+            for (const s of statuses) {
+              if (s.connectorId > 0) {
+                connectorSet.add(s.connectorId);
+              }
+            }
+            for (const meter of cpMeterMap?.values() ?? []) {
+              if (meter.connectorId > 0) {
                 connectorSet.add(meter.connectorId);
               }
             }
@@ -640,7 +667,7 @@ export default function OcppDebugPanel() {
                 </div>
                 <p className="mt-1 text-xs text-zinc-400">
                   目前狀態：{cp.currentStatus?.status ?? 'Unknown'} | Error: {cp.currentStatus?.errorCode ?? 'N/A'} | Connector:{' '}
-                  {cp.currentStatus?.connectorId ?? '-'}
+                  {getConnectorLabel(cp.currentStatus?.connectorId)}
                 </p>
 
                 {connectors.length === 0 ? (
@@ -649,7 +676,7 @@ export default function OcppDebugPanel() {
                   <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
                     {connectors.map((connectorId) => {
                       const status = statuses.find((s) => s.connectorId === connectorId);
-                      const meter = meterMap.get(`${cp.chargePointId}::${connectorId}`);
+                      const meter = cpMeterMap?.get(connectorId);
                       const energy = getConnectorEnergyValue(meter);
                       return (
                         <section
@@ -657,7 +684,7 @@ export default function OcppDebugPanel() {
                           className="rounded-md border border-zinc-800 bg-zinc-900 p-3"
                         >
                           <div className="flex items-start justify-between gap-3">
-                            <p className="text-sm font-semibold text-zinc-100">Connector {connectorId}</p>
+                            <p className="text-sm font-semibold text-zinc-100">{getConnectorLabel(connectorId)}</p>
                             <div className="rounded border border-indigo-800 bg-indigo-950 px-2 py-1 text-right">
                               <p className="text-[11px] font-semibold text-indigo-300">Energy</p>
                               <p className="text-sm font-bold text-indigo-200">{energy.value}</p>
